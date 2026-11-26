@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Galería de perros</title>
+  <link rel="icon" href="data:,">
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800">
+
+  <header class="bg-white shadow-sm">
+    <div class="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-5 sm:flex-row sm:items-center sm:justify-between">
+      <h1 class="text-2xl font-bold">Galería de perros</h1>
+
+      <div class="flex items-center gap-3">
+        <label for="raza" class="font-semibold">Raza</label>
+        <select id="raza" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-blue-600 sm:w-64">
+          <option value="">Todas las razas</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-5xl px-4 py-6">
+    <p id="contador" class="mb-4 text-sm font-medium text-slate-600"></p>
+
+    <!-- Cuadrícula: 1 columna en móvil, 2 en tableta y 4 en escritorio -->
+    <ul id="galeria" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"></ul>
+
+    <p id="carga" role="status" class="mt-6 text-center font-medium text-blue-700"></p>
+
+    <div id="error" role="alert" hidden class="mt-6 flex flex-col items-center gap-3 rounded-lg border border-red-300 bg-red-50 p-4 text-center text-red-800">
+      <p id="textoError"></p>
+      <button id="reintentar" type="button" class="cursor-pointer rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
+        Reintentar
+      </button>
+    </div>
+
+    <p id="aviso" role="status" class="mt-6 text-center text-amber-700"></p>
+
+    <div class="mt-6 flex justify-center">
+      <button id="traerMas" type="button" class="cursor-pointer rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:bg-slate-400">
+        Traer 5 imágenes
+      </button>
+    </div>
+  </main>
+
+  <!-- JavaScript: necesario para pedir las fotos a la API -->
+  <script>
+    const API = 'https://dog.ceo/api';
+
+    const selector = document.getElementById('raza');
+    const contador = document.getElementById('contador');
+    const galeria = document.getElementById('galeria');
+    const carga = document.getElementById('carga');
+    const cajaError = document.getElementById('error');
+    const textoError = document.getElementById('textoError');
+    const aviso = document.getElementById('aviso');
+    const botonMas = document.getElementById('traerMas');
+    const botonReintentar = document.getElementById('reintentar');
+
+    let imagenes = [];          // fotos que se ven en la galería
+    let hayRazas = false;       // indica si ya se llenó el selector
+    let falloAlAgregar = false; // indica si falló el botón "Traer 5 imágenes"
+    let control = null;         // permite cancelar la petición anterior
+
+    function capitalizar(texto) {
+      return texto.charAt(0).toUpperCase() + texto.slice(1);
+    }
+
+    // Pide una ruta a la API y devuelve el contenido de "message"
+    async function pedirApi(ruta, signal) {
+      let respuesta;
+
+      try {
+        respuesta = await fetch(API + ruta, { signal });
+      } catch {
+        throw new Error('No se pudo conectar con Dog CEO. Revisa tu conexión a internet.');
+      }
+
+      if (!respuesta.ok) {
+        throw new Error(`La API respondió con el error ${respuesta.status}.`);
+      }
+
+      const datos = await respuesta.json();
+
+      if (datos.status !== 'success') {
+        throw new Error('La API no devolvió una respuesta correcta.');
+      }
+
+      return datos.message;
+    }
+
+    function rutaImagenes(cantidad) {
+      const raza = selector.value;
+      return raza
+        ? `/breed/${raza}/images/random/${cantidad}`
+        : `/breeds/image/random/${cantidad}`;
+    }
+
+    function cambiarCarga(activa) {
+      carga.textContent = activa ? 'Cargando imágenes...' : '';
+      botonMas.disabled = activa;
+    }
+
+    function mostrarError(mensaje) {
+      textoError.textContent = mensaje;
+      cajaError.hidden = false;
+    }
+
+    function actualizarContador() {
+      const raza = selector.value ? capitalizar(selector.value) : 'Todas';
+      contador.textContent = `${imagenes.length} imágenes · raza: ${raza}`;
+    }
+
+    function crearTarjeta(url) {
+      // La raza está entre "breeds/" y la siguiente barra
+      const raza = url.split('breeds/')[1].split('/')[0].replaceAll('-', ' ');
+
+      const tarjeta = document.createElement('li');
+      tarjeta.className = 'overflow-hidden rounded-xl bg-white shadow';
+
+      const foto = document.createElement('img');
+      foto.className = 'h-48 w-full object-cover';
+      foto.loading = 'lazy';
+      foto.alt = `Perro de raza ${raza}`;
+      foto.src = url;
+
+      const nombre = document.createElement('p');
+      nombre.className = 'px-3 py-2 text-center text-sm font-medium';
+      nombre.textContent = capitalizar(raza);
+
+      tarjeta.append(foto, nombre);
+      return tarjeta;
+    }
+
+    function agregarImagenes(lista) {
+      imagenes.push(...lista);
+      galeria.append(...lista.map(crearTarjeta));
+      actualizarContador();
+    }
+
+    // Llena el selector con todas las razas y subrazas
+    async function cargarRazas() {
+      try {
+        const datos = await pedirApi('/breeds/list/all');
+        const lista = Object.entries(datos).flatMap(([raza, subrazas]) => [
+          raza,
+          ...subrazas.map((subraza) => `${raza}/${subraza}`),
+        ]);
+
+        for (const raza of lista.sort()) {
+          selector.add(new Option(capitalizar(raza), raza));
+        }
+        hayRazas = true;
+      } catch (e) {
+        mostrarError(e.message);
+      }
+    }
+
+    // Reemplaza la galería con 50 imágenes
+    async function cargarGaleria() {
+      control?.abort(); // cancela la petición de la raza anterior
+      control = new AbortController();
+      const { signal } = control;
+
+      imagenes = [];
+      falloAlAgregar = false;
+      galeria.replaceChildren();
+      cajaError.hidden = true;
+      aviso.textContent = '';
+      actualizarContador();
+      cambiarCarga(true);
+
+      try {
+        const lista = await pedirApi(rutaImagenes(50), signal);
+        if (!signal.aborted) agregarImagenes(lista);
+      } catch (e) {
+        if (!signal.aborted) mostrarError(e.message);
+      } finally {
+        if (!signal.aborted) cambiarCarga(false);
+      }
+    }
+
+    // Agrega 5 imágenes al final, sin repetir
+    async function traerMas() {
+      const { signal } = control;
+
+      falloAlAgregar = false;
+      cajaError.hidden = true;
+      aviso.textContent = '';
+      cambiarCarga(true);
+
+      try {
+        const nuevas = new Set();
+
+        // Si llegan repetidas, vuelve a pedir (máximo 5 veces)
+        for (let i = 0; i < 5 && nuevas.size < 5; i++) {
+          const lista = await pedirApi(rutaImagenes(5), signal);
+          if (signal.aborted) return;
+
+          for (const url of lista) {
+            if (nuevas.size < 5 && !imagenes.includes(url)) nuevas.add(url);
+          }
+        }
+
+        agregarImagenes([...nuevas]);
+
+        if (nuevas.size < 5) {
+          aviso.textContent = `Solo se encontraron ${nuevas.size} fotos nuevas para esta raza.`;
+        }
+      } catch (e) {
+        if (!signal.aborted) {
+          falloAlAgregar = true;
+          mostrarError(e.message);
+        }
+      } finally {
+        if (!signal.aborted) cambiarCarga(false);
+      }
+    }
+
+    selector.addEventListener('change', cargarGaleria);
+    botonMas.addEventListener('click', traerMas);
+
+    botonReintentar.addEventListener('click', () => {
+      cajaError.hidden = true;
+      if (imagenes.length === 0) cargarGaleria();
+      else if (falloAlAgregar) traerMas(); // conserva las fotos
+      if (!hayRazas) cargarRazas();
+    });
+
+    // Al abrir la página
+    cargarGaleria();
+    cargarRazas();
+  </script>
+</body>
+</html>
